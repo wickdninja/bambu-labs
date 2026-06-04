@@ -1,16 +1,2 @@
-# Python
 __pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.env
-
-# Generated model artifacts
-*.3mf
-*.stl
-*.png
-!references/**/*.png
-
-# OS
-.DS_Store
+*.pyc

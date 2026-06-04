@@ -103,6 +103,64 @@ class Mesh:
             total += _dot(p, _cross(q, r))
         return total / 6.0
 
+    def center_of_mass(self):
+        """Volume-weighted centroid of the enclosed solid. Unlike center() (which
+        is the bounding-box midpoint), this is the true balance point, correct for
+        asymmetric parts. Needed for any real load/balance reasoning."""
+        vol = 0.0
+        cx = cy = cz = 0.0
+        for a, b, c in self.faces:
+            p, q, r = self.vertices[a], self.vertices[b], self.vertices[c]
+            v = _dot(p, _cross(q, r)) / 6.0
+            vol += v
+            cx += v * (p[0] + q[0] + r[0]) / 4.0
+            cy += v * (p[1] + q[1] + r[1]) / 4.0
+            cz += v * (p[2] + q[2] + r[2]) / 4.0
+        if abs(vol) < 1e-12:
+            return self.center()
+        return (cx / vol, cy / vol, cz / vol)
+
+    def mass(self, density=1.24):
+        """Mass in grams for a SOLID part of the given density (g/cm^3). Defaults
+        to PLA (~1.24). PA6-GF ~1.2, PETG ~1.27. This is the solid-volume mass;
+        a real FDM print with sparse infill weighs less, so treat it as an upper
+        bound on plastic and a good proxy for strength-relevant cross-sections."""
+        return abs(self.volume()) / 1000.0 * density  # mm^3 -> cm^3 then * g/cm^3
+
+    def section_area(self, axis="z", value=0.0):
+        """Cross-sectional area (mm^2) of the solid sliced by the plane axis=value.
+        Exact via oriented boundary segments (no loop ordering needed): each
+        triangle crossing the plane contributes one oriented edge to the section
+        outline, and the shoelace sum over all of them gives the enclosed area.
+        Use it for section modulus / bending-stress checks at a wrist or neck."""
+        ai = {"x": 0, "y": 1, "z": 2}[axis]
+        ui, vi = [(1, 2), (0, 2), (0, 1)][ai]  # the two in-plane axes
+        area2 = 0.0
+        for a, b, c in self.faces:
+            tri = [self.vertices[a], self.vertices[b], self.vertices[c]]
+            d = [p[ai] - value for p in tri]
+            if all(x > 0 for x in d) or all(x < 0 for x in d):
+                continue
+            pts = []
+            for i in range(3):
+                j = (i + 1) % 3
+                if (d[i] > 0) != (d[j] > 0):  # edge crosses plane
+                    t = d[i] / (d[i] - d[j])
+                    pu = tri[i][ui] + t * (tri[j][ui] - tri[i][ui])
+                    pv = tri[i][vi] + t * (tri[j][vi] - tri[i][vi])
+                    pts.append((pu, pv))
+            if len(pts) == 2:
+                (u0, v0), (u1, v1) = pts
+                area2 += u0 * v1 - u1 * v0
+        return abs(area2) / 2.0
+
+    def mirrored(self, axis="x"):
+        """Mirror across the given axis plane (x -> reflect X, etc.). Winding is
+        auto-corrected so normals stay outward. Turns a right-hand part into a
+        left-hand one in a line."""
+        s = {"x": (-1, 1, 1), "y": (1, -1, 1), "z": (1, 1, -1)}[axis]
+        return self.scaled(*s)
+
     # ---- transforms (return a new mesh; original untouched) -------------------
     def translated(self, dx=0.0, dy=0.0, dz=0.0):
         m = self.copy()
@@ -200,7 +258,13 @@ class Mesh:
         for a, b, c in self.faces:
             t = (remap[a], remap[b], remap[c])
             if t[0] == t[1] or t[1] == t[2] or t[0] == t[2]:
-                continue  # degenerate
+                continue  # degenerate (repeated index)
+            # drop near-zero-area slivers too: collinear triangles survive index
+            # checks but break manifold3d and create non-manifold artifacts.
+            p, q, r = newverts[t[0]], newverts[t[1]], newverts[t[2]]
+            n = _cross(_sub(q, p), _sub(r, p))
+            if _dot(n, n) < 1e-18:
+                continue
             key = tuple(sorted(t))
             if key in seen:
                 continue  # duplicate

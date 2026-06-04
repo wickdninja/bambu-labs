@@ -32,7 +32,12 @@ except Exception:
 
 
 def _to_manifold(mesh):
-    m = mesh.weld()  # drop degenerate/dup faces so manifold3d gets clean input
+    m = mesh.weld()  # drop degenerate/dup/sliver faces so manifold3d gets clean input
+    if not m.faces or not m.vertices:
+        raise ValueError(
+            "csg input mesh is empty after cleanup (no valid triangles). "
+            "Check that the source geometry is a closed solid."
+        )
     verts = _np.ascontiguousarray(m.vertices, dtype=_np.float32)
     tris = _np.ascontiguousarray(m.faces, dtype=_np.uint32).reshape(-1, 3)
     return _m3d.Manifold(_m3d.Mesh(vert_properties=verts, tri_verts=tris))
@@ -46,9 +51,26 @@ def _from_manifold(man, name):
 
 
 def _m3d_op(a, b, op, name):
-    A, B = _to_manifold(a), _to_manifold(b)
-    res = {"union": A + B, "difference": A - B, "intersection": A ^ B}[op]
-    return _from_manifold(res, name)
+    # Exactly coincident / tangent faces occasionally make manifold3d collapse a
+    # union to an empty result. A deterministic sub-micron nudge on the second
+    # operand breaks the degeneracy without visibly moving anything. Retry a few
+    # times before giving up with a clear message.
+    A = _to_manifold(a)
+    for attempt in range(4):
+        b_op = b if attempt == 0 else b.translated(
+            1e-4 * (attempt), 1e-4 * (attempt % 2), 1e-4 * ((attempt + 1) % 2)
+        )
+        B = _to_manifold(b_op)
+        res = {"union": A + B, "difference": A - B, "intersection": A ^ B}[op]
+        out = _from_manifold(res, name)
+        if out.faces:
+            return out
+        if op == "intersection":
+            return out  # a genuinely empty intersection is valid (disjoint inputs)
+    raise ValueError(
+        f"csg.{op} produced an empty mesh even after jitter-retry; inputs may be "
+        "exactly coincident or non-manifold. Nudge one input slightly and retry."
+    )
 
 
 class _V:

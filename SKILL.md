@@ -52,8 +52,8 @@ settings: keep the container, replace only the mesh.
 
 Location (relative to this skill): `scripts/`
 
-- `scripts/b3d/` — the library: `mesh`, `primitives`, `extrude`, `csg`, `text`,
-  `threemf`.
+- `scripts/b3d/` — the library: `mesh`, `primitives`, `extrude`, `csg`, `sdf`,
+  `text`, `fasteners`, `render`, `threemf`.
 - `scripts/bambu3d.py` — CLI for routine one-shot operations.
 - `scripts/selftest.py` — regression suite; run it after editing the toolkit.
 
@@ -147,18 +147,71 @@ It is already installed in this environment.
 - Printers and bed sizes: `x1c`/`x1`/`p1s`/`p1p`/`a1` = 256×256, `a1mini` =
   180×180, `h2d` = 350×320, `generic` = 256×256. Pass via `printer=`.
 
-## Honest limits
+## Organic / sculpted form (the right tool for non-boxy shapes)
+
+Primitives + booleans only make mechanical, hard-seamed shapes. For anything
+organic — a hand, a bone, a creature, a smooth flowing handle — use **`b3d.sdf`**
+(signed distance fields). You define the form as distance functions and blend them
+with `smooth_union` so parts flow into each other like anatomy instead of meeting
+at a boolean edge; `displace` adds surface texture (bone pitting, wrinkles); then
+`sdf.mesh(f, bounds, detail)` meshes it watertight via manifold3d marching
+tetrahedra. This is sculpting in code, and it looks it.
+
+```python
+from b3d import sdf as S
+finger = S.blend([
+    S.round_cone((0,0,0),(0,0,24), 3.2, 2.6),   # tapered bone shaft
+    S.round_cone((0,0,24),(0,5,42), 2.8, 2.2),
+    S.sphere((0,0,24), 3.6), S.sphere((0,5,42), 2.6),  # knuckle + tip
+], k=1.2)                                          # k = blend/fillet radius
+finger = S.displace(finger, amp=0.3, freq=0.16)    # bone texture
+m = S.mesh(finger, bounds=(-8,-8,-6, 8,12,48), detail=0.8)  # smaller detail = finer
+```
+
+For bones specifically, use the built-in **`sdf.flared_bone(a, b, shaft, base,
+head, condyle_split, groove)`** — a pinched diaphysis with flared bicondylar
+epiphyses. That single primitive is what makes SDF bones read as real bone instead
+of balloon-on-a-stick sticks; build every phalanx/metacarpal from it. **`path_bone`**
+gives curved shafts. For weathered surface use `displace(..., kind="ridge")` (bone
+striations) and `kind="worley"` (foramina/pitting).
+
+The backend is vectorized with bounding-box culling, so meshing is fast: a full
+30-bone hand at `detail=0.6` is ~20s (a textured 5-bone test is sub-second).
+Iterate at `detail=1.0`, finalize at `0.5-0.7`. The polished skeleton-hand sculpt
+in `~/src/me/3d/attempts/hero/hero.py` is the runnable reference (forearm + carpus +
+flared bones + grip pose + weathered surface).
+
+## Load-bearing parts
+
+For anything that holds weight (mounts, brackets, hooks, stands), read
+`references/engineering.md` first. The short version: the load path must end in a
+**steel fastener into a wall stud** (use `fasteners.nut_pocket` / `heatset_boss` /
+`countersink`, never printed plastic threads), and **print orientation** is the
+dominant strength variable because FDM is weak between layers — orient so bending
+tension runs along the layers, not peeling them. Use `mesh.mass()`,
+`center_of_mass()`, and `section_area()` to check stress instead of guessing.
+
+## Honest limits (and the roadmap)
 
 - `swap_into` replaces the **first** mesh in a multi-object `.3mf`. For multi-body
   files (some of Nate's guitar mounts have 2-3 objects), unpack and edit the
   specific object model, or rebuild from scratch.
 - No exact curved-surface kernel (NURBS/STEP). Curves are tessellated; raise
-  `segments` for smoother round parts (at the cost of triangle count). Rounded
-  *vertical* edges are easy (`primitives.rounded_box`); rounding top/bottom edges
-  (3D fillets) isn't supported and rarely matters for FDM.
-- Text uses `b3d.text` with true font outlines (needs `fontTools`; already
-  installed). `text_mesh` for signs, `emboss`/`deboss` to raise/recess lettering
-  on a part's top face. Default font is Arial; pass `font=` for others.
+  `segments` for smoother round parts. Rounded *vertical* edges are easy
+  (`rounded_box`); **3D fillets on arbitrary edges** are not supported — overlap
+  unioned bodies / use `capsule` joints to soften seams instead.
+- **No mesh offset / shell-with-clearance** (`offset_surface`). To fit an insert to
+  a scanned organic surface with a gap, the current workaround is `scaled(1.0x,
+  about_center=True)` (non-uniform clearance) — imperfect; a true offset is a known
+  gap.
+- **No sweep-along-path** yet (`extrude.loft` does taper/transition between two
+  profiles; `revolve` does axisymmetric). Articulated fingers / curved channels are
+  faked with chained `capsule` segments + `sphere` joints.
+- **No printable threads** (use clearance + captured nut / heat-set insert from
+  `b3d.fasteners`) and **no named-anchor `mate()` assembly system** — align parts
+  with explicit transforms and shared constants.
+- `write_simple(place=True)` re-centers geometry on the bed, so re-reading the file
+  is not your authoring frame (keep the in-memory mesh, or use `place=False`).
 - Color/paint, supports, and multi-plate layouts are preserved on swap but not
   generated from scratch.
 
@@ -170,3 +223,5 @@ It is already installed in this environment.
   anatomy, and the template-swap recipe step by step.
 - `references/toolkit-api.md` — full `b3d` API + a cookbook of real parametric
   parts (brackets, enclosures, standoffs, knobs, hooks).
+- `references/engineering.md` — load paths, FDM layer orientation, fastener/anchor
+  sizing, and material selection for parts that hold weight. Read before any mount.

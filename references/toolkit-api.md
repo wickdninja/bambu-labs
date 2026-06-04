@@ -25,7 +25,11 @@ The central type: `Mesh(vertices, faces, name)`. Transforms return **new** meshe
 | `weld(tol=1e-6)` | merge coincident verts, drop degenerate/dup faces |
 | `fix_winding()` | make winding consistent + outward (flood fill, then volume sign) |
 | `validate()` | health report (see below) |
-| `bounds() / size() / center() / volume()` | measurements |
+| `bounds() / size() / center() / volume()` | measurements (center() = bbox midpoint) |
+| `center_of_mass()` | true volume-weighted centroid (use for balance/load, not center()) |
+| `mass(density=1.24)` | grams of solid plastic (PA6-GF≈1.2, PETG≈1.27) |
+| `section_area(axis, value)` | cross-section area (mm²) at a plane, for section modulus |
+| `mirrored(axis)` | mirror across x/y/z plane, winding auto-fixed (L↔R hand parts) |
 | `save_stl(path)` / `Mesh.load_stl(path)` | STL I/O (binary + ASCII) |
 | `model_xml_body()` | the `<mesh>` XML fragment |
 
@@ -60,7 +64,30 @@ P.torus(radius_major=20, radius_minor=6, seg_major=64, seg_minor=32)
 P.wedge(x=20, y=20, z=20)                          # ramp
 P.rounded_box(x=40, y=30, z=20, radius=4, segments=8)   # rounded vertical edges
 P.rounded_rect(w=40, h=30, radius=5, segments=8)        # 2D profile for extrude
+P.capsule(radius=6, length=20, radius_top=None)         # bone/limb block; tapered if radius_top set
+P.ring_positions(count=6, radius=20)                    # evenly spaced (x,y) on a circle
+P.bolt_circle(count=4, circle_radius=20, hole_radius=1.7, depth=20)  # merged hole-cutters
 ```
+
+## Fasteners (b3d.fasteners)
+
+Standard metric fastener features with real dimensions baked in (M3–M8), so you
+stop hand-guessing clearances. Each returns a CUTTER (or boss solid) you combine
+with csg; build along +Z and translate into place, extending a hair past the
+surface to avoid coplanar artifacts.
+
+```python
+from b3d import fasteners as F
+part = csg.difference(part, F.clearance_hole("M5", depth=14).translated(x, y, -1))
+part = csg.difference(part, F.counterbore("M5", depth=14, head_depth=6).translated(x, y, 6))
+part = csg.difference(part, F.countersink("M4", depth=14, angle=90).translated(x, y, 6))
+part = csg.difference(part, F.nut_pocket("M6", depth=14).translated(x, y, 6))  # captured steel nut
+part = csg.union(part, F.heatset_boss("M5", boss_h=9))   # brass heat-set insert boss
+F.METRIC["M5"]   # the dimension table (clear, tap, head_d/h, nut_af/t, insert_d/l, csk_d)
+```
+
+For load-bearing parts read `references/engineering.md` — the load path must end in
+steel (captured nut / insert / lag into a stud), never printed plastic threads.
 
 ## Text / lettering (b3d.text)
 
@@ -82,6 +109,60 @@ Emboss/deboss center the text on the part's top (+Z) face by default. For text o
 a side or at an angle, build with `text_mesh`, then `rotated`/`translated` it into
 place and `csg.union`/`csg.difference` yourself.
 
+## Organic sculpting with SDFs (b3d.sdf)
+
+For organic/non-mechanical form. An SDF is a callable `f(x,y,z)` returning signed
+distance (negative inside). Build with primitives, combine with operators, mesh
+with `mesh()`. The killer feature is `smooth_union`: seams become smooth fillets,
+so parts flow together like anatomy.
+
+```python
+from b3d import sdf as S
+# primitives (all return an SDF callable)
+S.sphere(center, r)             S.capsule(a, b, r)            # constant-width bone
+S.round_cone(a, b, r1, r2)      # TAPERED bone shaft (r1 at a, r2 at b)
+S.ellipsoid(center, (rx,ry,rz)) S.box(center, half, rounding) S.plane(point, normal)
+# operators (combine/modify -> SDF)
+S.union(*f)  S.intersection(*f)  S.subtract(a,b)
+S.smooth_union(a,b,k)  S.smooth_subtract(a,b,k)  S.blend([...], k)   # k = fillet radius
+S.round(f,r)  S.shell(f,t)  S.displace(f, amp, freq, octaves, seed)  # surface texture
+# domain warps
+S.translate(f,dx,dy,dz)  S.rotate(f,axis,deg)  S.scale(f,s)  S.mirror(f,axis)
+# mesh it (watertight, via manifold3d marching tetrahedra)
+m = S.mesh(f, bounds=(xmin,ymin,zmin, xmax,ymax,zmax), detail=0.8)
+```
+
+`detail` is target edge length in mm: 1.3 for quick iteration, 0.7–0.8 to finalize.
+Cost scales with primitive count × 1/detail³, so keep iteration coarse. Bounds must
+enclose the surface with a little margin.
+
+**Worked example — a skeletal finger:**
+```python
+def finger(mcp, yaw, lengths, pitches):   # pitches = absolute angle +Y->+Z, curls up
+    import math
+    pts, pos = [mcp], mcp
+    for L, p in zip(lengths, pitches):
+        d = (math.sin(math.radians(yaw))*math.cos(math.radians(p)),
+             math.cos(math.radians(yaw))*math.cos(math.radians(p)),
+             math.sin(math.radians(p)))
+        pos = (pos[0]+d[0]*L, pos[1]+d[1]*L, pos[2]+d[2]*L); pts.append(pos)
+    bones = [S.round_cone(pts[i], pts[i+1], 3.0-0.3*i, 2.7-0.3*i) for i in range(len(pts)-1)]
+    joints = [S.sphere(pt, 3.8-0.5*i) for i, pt in enumerate(pts)]
+    return S.blend(bones + joints, k=1.1)
+```
+A full skeleton-hand build lives at `~/src/me/3d/attempts/sdf-sculpt/hand.py`.
+
+## Preview rendering (b3d.render)
+
+```python
+from b3d.render import render
+render(mesh, "preview.png", size=900, azim=35, elev=25)   # single part
+render([base, adapter, cradle], "assembly.png", size=(1200, 800))  # fit check
+```
+
+`render` accepts a single mesh or a LIST of meshes (merged for an assembly/fit
+preview), and `size` as an int (square) or `(width, height)` tuple.
+
 ## Extrude / revolve (b3d.extrude)
 
 Turn 2D profiles into solids. A profile is `[(x,y), ...]` describing a simple
@@ -91,9 +172,14 @@ polygon (CCW). This is where custom cross-sections come from.
 E.linear_extrude(profile, height=10, holes=None, twist=0, segments=1)
 #   holes: list of inner loops to cut (bolt holes, windows). Cut via CSG -> clean.
 #   twist: total degrees bottom->top (raise `segments` for smooth twist).
-E.revolve(profile, segments=64, angle=360)   # lathe; profile pts are (radius, z)
+E.revolve(profile, segments=64, angle=360)   # lathe about Z; profile pts (radius, z)
+E.loft(profile_bottom, profile_top, height)  # taper/transition between two same-N profiles
 E.triangulate(poly)                           # ear-clip a polygon -> index triples
 ```
+
+Note: `revolve` lathes about the **Z axis**; `rotated()` it onto another axis if
+you need the part lying down. `loft` needs both profiles to have the same number
+of points in the same winding order (point i ↔ point i).
 
 **Revolve convention:** for a closed *solid* of revolution, the profile's first
 and last points must sit on the axis (`radius = 0`). Those endpoints collapse to
@@ -129,6 +215,10 @@ csg.backend_name()                 # "manifold3d" or "pure-python-bsp"
 ```python
 T.write_simple(meshes, "out.3mf", printer="x1c", title="Part", place=True)
 #   meshes: a Mesh or list. Multiple are auto-arranged in a grid on the plate.
+#   GOTCHA: place=True (default) bakes a translate to center the part on the bed,
+#   so read_first_mesh() of the written file is NOT in your authoring frame (it's
+#   bed-centered, dropped to z=0). Keep your in-memory mesh for further ops, or
+#   pass place=False to write in your own coordinates.
 T.swap_into("template.3mf", mesh, "out.3mf", fit=True, name="Widget")
 #   keep template's print settings; replace geometry; reposition to old part's spot
 T.read_first_mesh("any.3mf")       # pull geometry back out as a Mesh

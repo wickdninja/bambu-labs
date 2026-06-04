@@ -11,12 +11,31 @@ from PIL import Image
 from .mesh import Mesh
 
 
-def render(mesh: Mesh, path, size=900, azim=35.0, elev=25.0,
+def render(mesh, path, size=900, azim=35.0, elev=25.0,
            bg=(248, 248, 250), base=(0.62, 0.66, 0.74)):
+    """Render a mesh (or a list of meshes, for an assembly/fit check) to a PNG.
+
+    `size` may be an int (square) or a (width, height) tuple. A list of meshes is
+    merged and rendered together, so you can preview how parts fit before printing.
+    """
+    if isinstance(mesh, (list, tuple)):
+        if not mesh:
+            raise ValueError("render() got an empty list of meshes")
+        combined = mesh[0]
+        for extra in mesh[1:]:
+            combined = combined.merged(extra)
+        mesh = combined
+    if isinstance(size, (list, tuple)):
+        W, H = int(size[0]), int(size[1])
+    else:
+        W = H = int(size)
     V = np.asarray(mesh.vertices, dtype=np.float64)
     F = np.asarray(mesh.faces, dtype=np.int64)
     if len(V) == 0 or len(F) == 0:
-        raise ValueError("empty mesh")
+        raise ValueError(
+            "render(): mesh has no triangles. If this came from a CSG/section cut, "
+            "the result may be empty or too thin to have surface area."
+        )
 
     # center, then rotate into a 3/4 view (azimuth about Z, elevation about X)
     V = V - V.mean(axis=0)
@@ -39,17 +58,18 @@ def render(mesh: Mesh, path, size=900, azim=35.0, elev=25.0,
     xy = tri[:, :, :2].reshape(-1, 2)
     lo, hi = xy.min(axis=0), xy.max(axis=0)
     span = (hi - lo).max() or 1.0
-    m = size * 0.08
-    sc = (size - 2 * m) / span
+    m = min(W, H) * 0.08
+    sc = (min(W, H) - 2 * m) / span
+    cx, cy = (lo + hi) / 2.0
 
     def to_px(p):
-        x = m + (p[:, 0] - lo[0]) * sc
-        y = size - (m + (p[:, 1] - lo[1]) * sc)   # flip Y for image space
+        x = W / 2.0 + (p[:, 0] - cx) * sc
+        y = H / 2.0 - (p[:, 1] - cy) * sc          # flip Y for image space
         return np.stack([x, y], axis=1)
 
-    img = np.zeros((size, size, 3), dtype=np.float64)
+    img = np.zeros((H, W, 3), dtype=np.float64)
     img[:] = np.array(bg) / 255.0
-    zbuf = np.full((size, size), -1e9)
+    zbuf = np.full((H, W), -1e9)
     base = np.array(base)
 
     # paint back-to-front-ish by depth as a cheap fallback, but use z-buffer too
@@ -62,7 +82,7 @@ def render(mesh: Mesh, path, size=900, azim=35.0, elev=25.0,
         minx, miny = np.floor(sp.min(axis=0)).astype(int)
         maxx, maxy = np.ceil(sp.max(axis=0)).astype(int)
         minx, miny = max(minx, 0), max(miny, 0)
-        maxx, maxy = min(maxx, size - 1), min(maxy, size - 1)
+        maxx, maxy = min(maxx, W - 1), min(maxy, H - 1)
         if maxx <= minx or maxy <= miny:
             continue
         xs, ys = np.meshgrid(np.arange(minx, maxx + 1), np.arange(miny, maxy + 1))

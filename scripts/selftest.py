@@ -57,6 +57,28 @@ expect("plate_hole", E.linear_extrude(plate, 6, holes=[hole]))
 expect("twist", E.linear_extrude(plate, 30, twist=90, segments=30), strict=True)
 expect("vase", E.revolve([(0, 0), (18, 0), (16, 6), (8, 22), (13, 38), (11, 40), (0, 40)], 96), strict=True)
 
+print("capsule / loft / fasteners / measures:")
+expect("capsule", P.capsule(6, 20, radius_top=4), strict=True)
+expect("finger union", csg.union(
+    P.capsule(5, 15, radius_top=4.2),
+    P.sphere(4.5, 24).translated(0, 0, 20),
+    P.capsule(4.2, 13, radius_top=3.6).translated(0, 0, 20)))
+expect("loft", E.loft([(-15, -10), (15, -10), (15, 10), (-15, 10)],
+                      [(-8, -6), (8, -6), (8, 6), (-8, 6)], 20), strict=True)
+from b3d import fasteners as Fz  # noqa: E402
+expect("counterbore plate", csg.difference(
+    P.box(40, 40, 12), Fz.counterbore("M5", depth=14, head_depth=6).translated(0, 0, 6)))
+expect("nut pocket plate", csg.difference(
+    P.box(40, 40, 12), Fz.nut_pocket("M6", depth=14).translated(0, 0, 6)))
+expect("heatset boss", Fz.heatset_boss("M5", boss_h=9), strict=True)
+expect("bolt circle", csg.difference(P.box(60, 60, 8),
+                                     P.bolt_circle(4, 18, 2.5, 12)))
+_b = P.box(40, 20, 10)
+assert abs(_b.mass(1.2) - 9.6) < 0.01, "mass wrong"
+assert abs(_b.section_area("z", 5) - 800) < 1, "section_area wrong"
+assert abs(_b.center_of_mass()[2] - 5) < 1e-6, "center_of_mass wrong"
+print("  [check ] mass/section_area/center_of_mass    ok")
+
 print("rounded + text:")
 expect("rounded_box", P.rounded_box(40, 30, 10, radius=5), strict=True)
 try:
@@ -72,6 +94,16 @@ print("booleans:")
 expect("difference", csg.difference(P.box(40, 30, 20), P.cylinder(5, 40, 64).translated(0, 0, -10)))
 expect("union", csg.union(P.box(20, 20, 20), P.box(20, 20, 20).translated(10, 10, 10)))
 expect("intersection", csg.intersection(P.sphere(14, 32), P.box(20, 20, 20, center_z=True)))
+
+print("sdf sculpting:")
+try:
+    from b3d import sdf as S
+    bone = S.blend([S.round_cone((0, 0, 0), (0, 0, 30), 4, 2.5),
+                    S.sphere((0, 0, 0), 5), S.sphere((0, 0, 30), 3)], 2.0)
+    hm = S.mesh(bone, (-8, -8, -8, 8, 8, 38), detail=1.2, name="bone")
+    expect("sdf bone (smooth-union)", hm, strict=True)
+except ImportError:
+    print("  [skip  ] sdf (manifold3d not installed)")
 
 print("3mf I/O:")
 part = csg.difference(P.box(40, 30, 12), P.cylinder(4, 40, 48).translated(0, 0, -10))

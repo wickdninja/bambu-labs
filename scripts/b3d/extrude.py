@@ -145,6 +145,30 @@ def linear_extrude(profile, height=10.0, holes=None, twist=0.0, segments=1):
     return Mesh(verts, faces, "extrude").fix_winding()
 
 
+def loft(profile_bottom, profile_top, height=10.0):
+    """Loft between two 2D profiles (a tapered/contoured extrude). Both profiles
+    must have the SAME number of points in the SAME winding order; point i on the
+    bottom connects to point i on the top. Great for transitions: a round wrist to
+    a rectangular flange, a wide cradle mouth to a narrow throat. For matched
+    convex profiles the result is a clean manifold."""
+    a = [tuple(map(float, p)) for p in profile_bottom]
+    b = [tuple(map(float, p)) for p in profile_top]
+    if len(a) != len(b):
+        raise ValueError("loft profiles must have the same number of points")
+    n = len(a)
+    verts = [(x, y, 0.0) for x, y in a] + [(x, y, height) for x, y in b]
+    faces = []
+    cap = triangulate(a)
+    for i, j, k in cap:
+        faces.append((i, j, k))                 # bottom
+        faces.append((i + n, j + n, k + n))     # top
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append((i, j, j + n))
+        faces.append((i, j + n, i + n))
+    return Mesh(verts, faces, "loft").fix_winding()
+
+
 def revolve(profile, segments=64, angle=360.0):
     """Surface of revolution: sweep a profile around the Z axis. profile points
     are (radius, height) = (distance from Z axis, z). The profile is treated as

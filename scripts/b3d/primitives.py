@@ -132,6 +132,59 @@ def pyramid(base=40.0, height=40.0, sides=4, center_z=False, base_y=None):
     return Mesh.from_polygons(polys, "pyramid").weld()
 
 
+def capsule(radius=6.0, length=20.0, radius_top=None, segments=48, cap_steps=12):
+    """A cylinder (optionally tapered) with hemispherical end caps, along +Z. This
+    is THE building block for organic/bone/limb work: a finger phalanx, a rounded
+    standoff, a smooth strut. `length` is the straight body between the two cap
+    equators; total tip-to-tip = radius + length + radius_top. Bottom pole sits at
+    z=0. Tapered when radius_top != radius."""
+    import math as _m
+    r0 = radius
+    r1 = radius if radius_top is None else radius_top
+    caps = max(2, cap_steps)
+    prof = []
+    for i in range(caps + 1):              # bottom hemisphere, pole at z=0
+        a = -_m.pi / 2 + (_m.pi / 2) * i / caps
+        prof.append((r0 * _m.cos(a), r0 + r0 * _m.sin(a)))
+    prof.append((r1, r0 + length))         # body
+    for i in range(1, caps + 1):           # top hemisphere
+        a = (_m.pi / 2) * i / caps
+        prof.append((r1 * _m.cos(a), r0 + length + r1 * _m.sin(a)))
+    from . import extrude as _E
+    m = _E.revolve(prof, segments=segments)
+    m.name = "capsule"
+    return m
+
+
+def ring_positions(count=6, radius=20.0, start_deg=0.0):
+    """The (x, y) centers of `count` points evenly spaced on a circle. Use for
+    bolt circles, finger roots, repeated features."""
+    return [
+        (radius * math.cos(math.radians(start_deg + 360.0 * i / count)),
+         radius * math.sin(math.radians(start_deg + 360.0 * i / count)))
+        for i in range(count)
+    ]
+
+
+def bolt_circle(count=4, circle_radius=20.0, hole_radius=1.7, depth=20.0,
+                segments=24, start_deg=0.0, center_z=True):
+    """A set of `count` cylindrical hole-cutters arranged on a bolt circle, merged
+    into one mesh. Subtract it from a plate to drill an evenly spaced pattern:
+
+        holes = bolt_circle(4, circle_radius=22, hole_radius=2.5, depth=12)
+        plate = csg.difference(plate, holes)
+    """
+    cutters = [
+        cylinder(hole_radius, depth, segments, center_z=center_z).translated(x, y, 0)
+        for x, y in ring_positions(count, circle_radius, start_deg)
+    ]
+    m = cutters[0]
+    for c in cutters[1:]:
+        m = m.merged(c)
+    m.name = "bolt_circle"
+    return m
+
+
 def tube(radius_outer=12.0, radius_inner=8.0, height=20.0, segments=64, center_z=False):
     """Hollow pipe / ring wall. Manifold with an inner and outer wall plus two
     annular caps."""
@@ -267,6 +320,7 @@ PRIMITIVES = {
     "rounded_box": (rounded_box, "rounded_box x= y= z= radius= segments="),
     "cube": (cube, "cube size="),
     "cylinder": (cylinder, "cylinder radius= height= segments="),
+    "capsule": (capsule, "capsule radius= length= [radius_top=] segments="),
     "cone": (cone, "cone radius= height= segments="),
     "frustum": (frustum, "frustum radius_bottom= radius_top= height= segments="),
     "prism": (prism, "prism radius= height= sides="),

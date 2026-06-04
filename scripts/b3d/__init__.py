@@ -24,5 +24,8 @@ from . import extrude
 from . import csg
 from . import threemf
 from . import text
+from . import fasteners
+from . import sdf
 
-__all__ = ["Mesh", "primitives", "extrude", "csg", "threemf", "text"]
+__all__ = ["Mesh", "primitives", "extrude", "csg", "threemf", "text",
+           "fasteners", "sdf"]
