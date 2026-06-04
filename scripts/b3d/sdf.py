@@ -283,6 +283,19 @@ def union(*fs):
     return Field(ev, _union_aabb([f.aabb for f in fs]))
 
 
+def _intersect_aabb(boxes):
+    boxes = [b for b in boxes if b is not None]
+    if not boxes:
+        return None
+    a = np.array(boxes, float)
+    lo = a[:, :3].max(axis=0)
+    hi = a[:, 3:].min(axis=0)
+    if np.any(hi <= lo):
+        return None
+    return (float(lo[0]), float(lo[1]), float(lo[2]),
+            float(hi[0]), float(hi[1]), float(hi[2]))
+
+
 def intersection(*fs):
     fs = list(fs)
     def ev(X, Y, Z):
@@ -290,7 +303,8 @@ def intersection(*fs):
         for g in fs[1:]:
             out = np.maximum(out, g.eval(X, Y, Z))
         return out
-    return Field(ev, None)
+    # the intersection lives inside the overlap of the operands' boxes -> cull to it
+    return Field(ev, _intersect_aabb([f.aabb for f in fs]))
 
 
 def subtract(a, b):

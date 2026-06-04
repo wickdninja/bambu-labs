@@ -17,6 +17,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from b3d import primitives as P, extrude as E, csg, threemf as T  # noqa: E402
+from b3d.mesh import Mesh  # noqa: E402
 
 fails = []
 
@@ -75,9 +76,17 @@ expect("bolt circle", csg.difference(P.box(60, 60, 8),
                                      P.bolt_circle(4, 18, 2.5, 12)))
 _b = P.box(40, 20, 10)
 assert abs(_b.mass(1.2) - 9.6) < 0.01, "mass wrong"
-assert abs(_b.section_area("z", 5) - 800) < 1, "section_area wrong"
+assert abs(_b.section_area("z", 5) - 800) < 1, "section_area z wrong"
+assert abs(_b.section_area("x", 0) - 200) < 4, "section_area non-Z axis wrong"
 assert abs(_b.center_of_mass()[2] - 5) < 1e-6, "center_of_mass wrong"
-print("  [check ] mass/section_area/center_of_mass    ok")
+import math as _m
+_tube = P.tube(12, 8, 20, 96)  # re-entrant annulus section
+assert abs(_tube.section_area("z", 10) - _m.pi * (144 - 64)) < 8, "re-entrant section_area wrong"
+# clean_manifold heals a fin (non-manifold edge)
+_finny = Mesh([(0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10), (5, 5, 5.0001)],
+              [(0, 2, 1), (0, 1, 3), (1, 2, 3), (0, 3, 2), (1, 2, 4)], "finny")
+assert _finny.clean_manifold().validate()["ok"], "clean_manifold failed to heal fin"
+print("  [check ] mass/section_area(+reentrant)/center_of_mass/clean_manifold  ok")
 
 print("rounded + text:")
 expect("rounded_box", P.rounded_box(40, 30, 10, radius=5), strict=True)

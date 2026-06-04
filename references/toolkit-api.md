@@ -28,8 +28,9 @@ The central type: `Mesh(vertices, faces, name)`. Transforms return **new** meshe
 | `bounds() / size() / center() / volume()` | measurements (center() = bbox midpoint) |
 | `center_of_mass()` | true volume-weighted centroid (use for balance/load, not center()) |
 | `mass(density=1.24)` | grams of solid plastic (PA6-GF≈1.2, PETG≈1.27) |
-| `section_area(axis, value)` | cross-section area (mm²) at a plane, for section modulus |
+| `section_area(axis, value)` | cross-section area (mm²) at a plane (robust on re-entrant/textured sections) |
 | `mirrored(axis)` | mirror across x/y/z plane, winding auto-fixed (L↔R hand parts) |
+| `clean_manifold()` | heal stray non-manifold fin/bowtie edges via a manifold3d round-trip (not self-contact) |
 | `save_stl(path)` / `Mesh.load_stl(path)` | STL I/O (binary + ASCII) |
 | `model_xml_body()` | the `<mesh>` XML fragment |
 

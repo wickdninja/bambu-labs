@@ -127,15 +127,17 @@ class Mesh:
         bound on plastic and a good proxy for strength-relevant cross-sections."""
         return abs(self.volume()) / 1000.0 * density  # mm^3 -> cm^3 then * g/cm^3
 
-    def section_area(self, axis="z", value=0.0):
-        """Cross-sectional area (mm^2) of the solid sliced by the plane axis=value.
-        Exact via oriented boundary segments (no loop ordering needed): each
-        triangle crossing the plane contributes one oriented edge to the section
-        outline, and the shoelace sum over all of them gives the enclosed area.
-        Use it for section modulus / bending-stress checks at a wrist or neck."""
+    def section_area(self, axis="z", value=0.0, robust=True, samples=240):
+        """Cross-sectional area (mm^2) of the solid sliced by the plane axis=value,
+        for section-modulus / bending-stress checks at a wrist or neck.
+
+        Collects the triangle-plane intersection segments, then (robust=True)
+        rasterizes the enclosed region by even-odd ray crossing on a grid. The
+        raster is reliable on re-entrant, multi-loop, and heavily textured sections
+        where the fast oriented-shoelace sum (robust=False) can sign-cancel."""
         ai = {"x": 0, "y": 1, "z": 2}[axis]
-        ui, vi = [(1, 2), (0, 2), (0, 1)][ai]  # the two in-plane axes
-        area2 = 0.0
+        ui, vi = [(1, 2), (0, 2), (0, 1)][ai]
+        segs = []
         for a, b, c in self.faces:
             tri = [self.vertices[a], self.vertices[b], self.vertices[c]]
             d = [p[ai] - value for p in tri]
@@ -144,15 +146,74 @@ class Mesh:
             pts = []
             for i in range(3):
                 j = (i + 1) % 3
-                if (d[i] > 0) != (d[j] > 0):  # edge crosses plane
+                if (d[i] > 0) != (d[j] > 0):
                     t = d[i] / (d[i] - d[j])
-                    pu = tri[i][ui] + t * (tri[j][ui] - tri[i][ui])
-                    pv = tri[i][vi] + t * (tri[j][vi] - tri[i][vi])
-                    pts.append((pu, pv))
+                    pts.append((tri[i][ui] + t * (tri[j][ui] - tri[i][ui]),
+                                tri[i][vi] + t * (tri[j][vi] - tri[i][vi])))
             if len(pts) == 2:
-                (u0, v0), (u1, v1) = pts
-                area2 += u0 * v1 - u1 * v0
-        return abs(area2) / 2.0
+                segs.append((pts[0], pts[1]))
+        if not segs:
+            return 0.0
+        if not robust:
+            area2 = sum(u0 * v1 - u1 * v0 for (u0, v0), (u1, v1) in segs)
+            return abs(area2) / 2.0
+        try:
+            import numpy as np
+        except Exception:
+            area2 = sum(u0 * v1 - u1 * v0 for (u0, v0), (u1, v1) in segs)
+            return abs(area2) / 2.0
+        s = np.array(segs, float)                       # (S,2,2)
+        au, av = s[:, 0, 0], s[:, 0, 1]
+        bu, bv = s[:, 1, 0], s[:, 1, 1]
+        lo_u, hi_u = float(min(au.min(), bu.min())), float(max(au.max(), bu.max()))
+        lo_v, hi_v = float(min(av.min(), bv.min())), float(max(av.max(), bv.max()))
+        if hi_u <= lo_u or hi_v <= lo_v:
+            return 0.0
+        n = max(16, int(samples))
+        us = np.linspace(lo_u, hi_u, n)
+        vs = np.linspace(lo_v, hi_v, n)
+        cell = (hi_u - lo_u) / (n - 1) * (hi_v - lo_v) / (n - 1)
+        inside_count = 0
+        # for each scan row v, count how many segments a +u ray from each sample
+        # point crosses (even-odd). Vectorized over segments per row.
+        for vv in vs:
+            cross = (av > vv) != (bv > vv)               # segments straddling vv
+            if not cross.any():
+                continue
+            ac, bc = (au[cross], av[cross]), (bu[cross], bv[cross])
+            t = (vv - ac[1]) / (bc[1] - ac[1])
+            u_int = ac[0] + t * (bc[0] - ac[0])           # u where each seg crosses vv
+            # count, per sample u, how many crossings lie to the right (u_int > u)
+            cnt = (u_int[None, :] > us[:, None]).sum(axis=1)
+            inside_count += int((cnt % 2 == 1).sum())
+        return inside_count * cell
+
+    def clean_manifold(self):
+        """Heal minor non-manifold defects (the stray fin/bowtie edges that fine
+        SDF and CSG meshing leave behind) via a manifold3d round-trip, then orient
+        outward. Returns a new Mesh. This fixes the common 'a few non-manifold
+        edges' case that blocks strict print_ready. It does NOT fix genuine
+        self-contact (e.g. fingertips pinching a palm) — that needs a geometry
+        change (separate the surfaces or fuse them with a larger blend)."""
+        try:
+            import numpy as np
+            import manifold3d as m3
+        except Exception:
+            return self.fix_winding()
+        base = self.weld()
+        V = np.ascontiguousarray(base.vertices, dtype=np.float32)
+        F = np.ascontiguousarray(base.faces, dtype=np.uint32).reshape(-1, 3)
+        mm = m3.Mesh(vert_properties=V, tri_verts=F)
+        try:
+            mm.merge()
+        except Exception:
+            pass
+        out = m3.Manifold(mm).to_mesh()
+        m = Mesh([tuple(map(float, v[:3])) for v in out.vert_properties],
+                 [tuple(map(int, t)) for t in out.tri_verts], self.name).weld()
+        if m.volume() < 0:
+            m.faces = [(a, c, b) for a, b, c in m.faces]
+        return m
 
     def mirrored(self, axis="x"):
         """Mirror across the given axis plane (x -> reflect X, etc.). Winding is
