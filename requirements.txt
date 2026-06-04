@@ -1,0 +1,7 @@
+# Core (rendering previews)
+numpy
+Pillow
+
+# Optional but recommended
+manifold3d   # robust, manifold-exact boolean operations (falls back to pure-Python BSP)
+fonttools    # text emboss/deboss and standalone signs
