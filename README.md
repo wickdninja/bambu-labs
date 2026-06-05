@@ -11,6 +11,13 @@ good triangles, validating that the result will actually print, and packing it i
 
 No CAD GUI, no STEP kernel, no cloud. Just code in, printable solid out.
 
+| SDF-sculpted skeleton hand | Gnarled bone variant | Parametric wall plaque |
+|---|---|---|
+| ![skeleton](examples/sdf_skeleton_hand.png) | ![gnarled](examples/sdf_gnarled_hand.png) | ![plaque](examples/parametric_plaque.png) |
+
+*All generated in code with `b3d` — organic hands via the signed-distance-field
+sculptor, the plaque via parametric solids + booleans.*
+
 ## Features
 
 - **Primitives**: box, rounded box, cylinder, cone, pyramid, tube, sphere, prism, torus
